@@ -1,0 +1,6 @@
+{
+  "name": "Siftor",
+  "description": "A fast, privacy-first, swipe-based email triage app with on-device Human-First priority sorting and local Voice Reply polishing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
