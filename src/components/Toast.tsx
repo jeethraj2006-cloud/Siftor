@@ -41,7 +41,7 @@ export function Toast({ toast, elevated = false, onUndo }: ToastProps) {
       role="status"
       aria-live="polite"
       className={`pointer-events-none fixed left-1/2 z-50 w-[calc(100%-2rem)] max-w-[420px] -translate-x-1/2 transition-all duration-150 ${
-        elevated ? 'bottom-32 sm:bottom-24' : 'bottom-24 lg:bottom-8'
+        elevated ? 'bottom-32 sm:bottom-24' : 'bottom-3 lg:bottom-8'
       }`}
     >
       <div className="animate-toast-in pointer-events-auto flex items-center justify-between gap-2.5 rounded-lg border border-[#38332D] bg-[#181715] px-4 py-3 text-sm text-[#F3F0E8] shadow-xl">

@@ -1,4 +1,5 @@
 import type { EmailItem } from '../types';
+import { sanitizeEmailHtml } from './sanitizeEmailHtml';
 
 export const GOOGLE_CLIENT_ID =
   '79095260317-phpb1jdqupo7s1e1tro4p09hvt85698q.apps.googleusercontent.com';
@@ -63,6 +64,7 @@ interface GmailMessagePart {
   body?: {
     data?: string;
     size?: number;
+    attachmentId?: string;
   };
   parts?: GmailMessagePart[];
 }
@@ -368,13 +370,103 @@ function stripHtmlToPlainText(html: string): string {
     .trim();
 }
 
+const ALLOWED_INLINE_IMAGE_MIME = /^image\/(png|jpeg|jpg|gif|webp)$/i;
+const MAX_INLINE_IMAGE_BASE64_LEN = 2_000_000;
+const MAX_INLINE_ATTACHMENTS_PER_MSG = 4;
+
+function base64UrlToStandardBase64(encoded: string): string {
+  const normalized = encoded.replace(/-/g, '+').replace(/_/g, '/');
+  return normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=');
+}
+
+interface InlineCidPart {
+  cid: string;
+  mimeType: string;
+  data?: string;
+  attachmentId?: string;
+}
+
+function collectInlineCidParts(
+  part: GmailMessagePart | undefined,
+  acc: InlineCidPart[] = []
+): InlineCidPart[] {
+  if (!part) return acc;
+  const mime = (part.mimeType ?? '').toLowerCase();
+  const contentId = getHeader(part.headers, 'Content-ID')
+    .replace(/^<|>$/g, '')
+    .trim()
+    .toLowerCase();
+
+  if (contentId && ALLOWED_INLINE_IMAGE_MIME.test(mime)) {
+    if (part.body?.data || part.body?.attachmentId) {
+      acc.push({
+        cid: contentId,
+        mimeType: mime,
+        data: part.body.data,
+        attachmentId: part.body.attachmentId,
+      });
+    }
+  }
+
+  if (part.parts) {
+    for (const child of part.parts) {
+      collectInlineCidParts(child, acc);
+    }
+  }
+  return acc;
+}
+
+async function resolveInlineCidMap(
+  accessToken: string,
+  msg: GmailMessageResponse,
+  rawHtml: string
+): Promise<Record<string, string>> {
+  const map: Record<string, string> = {};
+  if (!/cid:/i.test(rawHtml)) return map;
+
+  const candidates = collectInlineCidParts(msg.payload);
+  let fetchedCount = 0;
+
+  for (const part of candidates) {
+    if (
+      !rawHtml.toLowerCase().includes(`cid:${part.cid}`) &&
+      !rawHtml.toLowerCase().includes(`cid:<${part.cid}>`)
+    ) {
+      continue;
+    }
+
+    let encoded = part.data;
+    if (!encoded && part.attachmentId && fetchedCount < MAX_INLINE_ATTACHMENTS_PER_MSG) {
+      fetchedCount += 1;
+      try {
+        const attachment = await gmailFetch<{ data?: string }>(
+          accessToken,
+          `/messages/${encodeURIComponent(msg.id)}/attachments/${encodeURIComponent(part.attachmentId)}`
+        );
+        encoded = attachment.data;
+      } catch {
+        continue;
+      }
+    }
+
+    if (!encoded || encoded.length > MAX_INLINE_IMAGE_BASE64_LEN) continue;
+    const stdBase64 = base64UrlToStandardBase64(encoded);
+    if (!/^[A-Za-z0-9+/=]+$/.test(stdBase64)) continue;
+    map[part.cid] = `data:${part.mimeType};base64,${stdBase64}`;
+  }
+
+  return map;
+}
+
 function findPartBody(
   part: GmailMessagePart | undefined,
   mimeType: string
 ): string | null {
   if (!part) return null;
-  if (part.mimeType === mimeType && part.body?.data) {
-    return decodeBase64Url(part.body.data);
+  const partMime = (part.mimeType ?? '').toLowerCase();
+  if (partMime === mimeType.toLowerCase() && part.body?.data) {
+    const decoded = decodeBase64Url(part.body.data);
+    if (decoded.trim().length > 0) return decoded;
   }
   if (part.parts) {
     for (const child of part.parts) {
@@ -385,7 +477,10 @@ function findPartBody(
   return null;
 }
 
-function extractReadableBody(message: GmailMessageResponse): string {
+function extractReadableBody(
+  message: GmailMessageResponse,
+  rawHtml: string | null
+): string {
   const plain = findPartBody(message.payload, 'text/plain');
   if (plain && plain.trim().length > 0) {
     return plain
@@ -395,9 +490,8 @@ function extractReadableBody(message: GmailMessageResponse): string {
       .slice(0, 3500);
   }
 
-  const html = findPartBody(message.payload, 'text/html');
-  if (html && html.trim().length > 0) {
-    const stripped = stripHtmlToPlainText(html);
+  if (rawHtml && rawHtml.trim().length > 0) {
+    const stripped = stripHtmlToPlainText(rawHtml);
     if (stripped.length > 0) return stripped.slice(0, 3500);
   }
 
@@ -424,9 +518,10 @@ function extractSafeUnsubscribeUrl(headerValue: string): string | undefined {
   return undefined;
 }
 
-function mapGmailMessageToEmailItem(
+async function mapGmailMessageToEmailItem(
+  accessToken: string,
   msg: GmailMessageResponse
-): EmailItem {
+): Promise<EmailItem> {
   const headers = msg.payload?.headers;
   const fromHeader = getHeader(headers, 'From');
   const subjectHeader = getHeader(headers, 'Subject') || '(No subject)';
@@ -448,6 +543,20 @@ function mapGmailMessageToEmailItem(
     listIdHeader.length > 0 ||
     precedenceHeader === 'bulk' ||
     precedenceHeader === 'list';
+
+  // Prefer recursive text/html MIME part for rich rendering; fall back to text/plain when absent
+  const rawHtml = findPartBody(msg.payload, 'text/html');
+  let sanitizedHtml: string | undefined;
+  if (rawHtml && rawHtml.trim().length > 0) {
+    const cidMap = await resolveInlineCidMap(accessToken, msg, rawHtml);
+    const cleaned = sanitizeEmailHtml(rawHtml, cidMap);
+    if (cleaned.length > 0) {
+      sanitizedHtml = cleaned;
+    }
+  }
+
+  // Keep plain-text body for local priority scoring, List View search, and Voice Reply previews
+  const body = extractReadableBody(msg, rawHtml);
 
   // Conservative local human inference for Testing Mode (no Contacts API requested)
   const lowerEmail = email.toLowerCase();
@@ -479,7 +588,8 @@ function mapGmailMessageToEmailItem(
     timestamp: formatReadableTimestamp(receivedAt),
     receivedAt,
     subject: subjectHeader,
-    body: extractReadableBody(msg),
+    body,
+    ...(sanitizedHtml ? { bodyHtml: sanitizedHtml } : {}),
     isKnownContact,
     hasRepliedBefore: false,
     hasUnsubscribeHeader,
@@ -511,7 +621,7 @@ export async function fetchGmailInbox(
       )
     );
     for (const msg of fetched) {
-      results.push(mapGmailMessageToEmailItem(msg));
+      results.push(await mapGmailMessageToEmailItem(accessToken, msg));
     }
   }
 

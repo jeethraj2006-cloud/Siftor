@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Ban, Check, Clock } from 'lucide-react';
 import { haptics } from '../logic/haptics';
+import { sanitizeEmailHtml } from '../logic/sanitizeEmailHtml';
 import type { ScoredEmail, TriageAction } from '../types';
 import { PriorityBadge } from './PriorityBadge';
 
@@ -103,6 +104,8 @@ export function SwipeCardDeck({
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (exitDirection || !cards[0]) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    // Let clicks/taps on links inside HTML emails work without starting a card drag
+    if ((e.target as HTMLElement | null)?.closest('a')) return;
 
     const bodyEl = bodyRef.current;
     const currentScrollTop = bodyEl ? bodyEl.scrollTop : 0;
@@ -230,6 +233,12 @@ export function SwipeCardDeck({
       crossedThresholdRef.current = false;
     }
   };
+
+  const topCardHtml = cards[0]?.bodyHtml;
+  const sanitizedTopHtml = useMemo(
+    () => (topCardHtml ? sanitizeEmailHtml(topCardHtml) : null),
+    [topCardHtml]
+  );
 
   const visibleCards = cards.slice(0, 3);
   if (visibleCards.length === 0) return null;
@@ -414,13 +423,20 @@ export function SwipeCardDeck({
                 ref={isTop ? bodyRef : undefined}
                 className="siftor-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-4 pb-6 sm:px-6 sm:pt-4 sm:pb-6"
               >
-                <div className="space-y-3 font-sans text-[14.5px] leading-[1.66] text-[#35322C] dark:text-[#D9D4C9] sm:text-[15px]">
-                  {email.body.split('\n\n').map((paragraph, idx) => (
-                    <p key={idx} className="whitespace-pre-line">
-                      {paragraph}
-                    </p>
-                  ))}
-                </div>
+                {isTop && sanitizedTopHtml ? (
+                  <div
+                    className="siftor-email-html select-text"
+                    dangerouslySetInnerHTML={{ __html: sanitizedTopHtml }}
+                  />
+                ) : (
+                  <div className="space-y-3 font-sans text-[14.5px] leading-[1.66] text-[#35322C] dark:text-[#D9D4C9] sm:text-[15px]">
+                    {email.body.split('\n\n').map((paragraph, idx) => (
+                      <p key={idx} className="whitespace-pre-line">
+                        {paragraph}
+                      </p>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Solid swipe hint bar sitting strictly below the scrollable body */}

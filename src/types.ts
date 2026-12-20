@@ -36,6 +36,7 @@ export interface EmailItem {
   receivedAt: number; // Epoch ms for newest-first sorting within each tier
   subject: string;
   body: string;
+  bodyHtml?: string;
   isKnownContact: boolean;
   hasRepliedBefore: boolean;
   hasUnsubscribeHeader: boolean;

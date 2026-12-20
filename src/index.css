@@ -52,6 +52,183 @@
   padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
 }
 
+/* Scoped editorial styling for sanitized HTML email bodies */
+.siftor-email-html {
+  font-family: var(--font-sans);
+  font-size: 14.5px;
+  line-height: 1.66;
+  color: #35322C;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.dark .siftor-email-html {
+  color: #D9D4C9;
+}
+
+.siftor-email-html img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+  display: block;
+  margin: 0.65rem 0;
+}
+
+.siftor-email-html a {
+  color: #C84C21;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1px;
+}
+
+.siftor-email-html a:hover {
+  color: #962F1B;
+}
+
+.dark .siftor-email-html a {
+  color: #F28C65;
+}
+
+.dark .siftor-email-html a:hover {
+  color: #F8B496;
+}
+
+.siftor-email-html p {
+  margin: 0 0 0.75rem;
+}
+
+.siftor-email-html p:last-child {
+  margin-bottom: 0;
+}
+
+.siftor-email-html h1,
+.siftor-email-html h2,
+.siftor-email-html h3,
+.siftor-email-html h4,
+.siftor-email-html h5,
+.siftor-email-html h6 {
+  font-family: var(--font-serif);
+  color: #181715;
+  line-height: 1.2;
+  margin: 1rem 0 0.45rem;
+  font-weight: 400;
+}
+
+.dark .siftor-email-html h1,
+.dark .siftor-email-html h2,
+.dark .siftor-email-html h3,
+.dark .siftor-email-html h4,
+.dark .siftor-email-html h5,
+.dark .siftor-email-html h6 {
+  color: #F3F0E8;
+}
+
+.siftor-email-html h1 {
+  font-size: 1.55rem;
+}
+
+.siftor-email-html h2 {
+  font-size: 1.35rem;
+}
+
+.siftor-email-html h3 {
+  font-size: 1.2rem;
+}
+
+.siftor-email-html ul,
+.siftor-email-html ol {
+  margin: 0.5rem 0 0.75rem;
+  padding-left: 1.25rem;
+}
+
+.siftor-email-html ul {
+  list-style-type: disc;
+}
+
+.siftor-email-html ol {
+  list-style-type: decimal;
+}
+
+.siftor-email-html li {
+  margin: 0.2rem 0;
+}
+
+.siftor-email-html blockquote {
+  margin: 0.75rem 0;
+  padding-left: 0.85rem;
+  border-left: 2px solid #DCD7CB;
+  color: #6B6860;
+}
+
+.dark .siftor-email-html blockquote {
+  border-left-color: #38332D;
+  color: #9C968B;
+}
+
+.siftor-email-html hr {
+  border: 0;
+  border-top: 1px solid #DCD7CB;
+  margin: 1rem 0;
+}
+
+.dark .siftor-email-html hr {
+  border-top-color: #38332D;
+}
+
+.siftor-email-html pre,
+.siftor-email-html code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  background-color: #F3F0E8;
+  color: #181715;
+  border-radius: 4px;
+}
+
+.dark .siftor-email-html pre,
+.dark .siftor-email-html code {
+  background-color: #1C1A17;
+  color: #F3F0E8;
+}
+
+.siftor-email-html code {
+  padding: 0.1rem 0.3rem;
+}
+
+.siftor-email-html pre {
+  padding: 0.65rem 0.75rem;
+  overflow-x: auto;
+  margin: 0.75rem 0;
+}
+
+.siftor-email-html pre code {
+  padding: 0;
+  background: transparent;
+}
+
+.siftor-email-html table {
+  width: 100%;
+  max-width: 100%;
+  border-collapse: collapse;
+  margin: 0.5rem 0;
+  overflow: hidden;
+}
+
+.siftor-email-html td,
+.siftor-email-html th {
+  vertical-align: top;
+  padding: 0.25rem 0.35rem 0.25rem 0;
+  overflow-wrap: anywhere;
+}
+
+.siftor-email-html th {
+  color: #181715;
+  font-weight: 600;
+}
+
+.dark .siftor-email-html th {
+  color: #F3F0E8;
+}
+
 @keyframes micPulseRing {
   0% {
     transform: scale(0.95);
