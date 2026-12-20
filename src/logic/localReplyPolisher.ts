@@ -1,15 +1,16 @@
 import type { EmailItem } from '../types';
 
-function extractFirstName(fullName: string): string {
-  const cleaned = fullName.trim().replace(/^dr\.?\s+/i, (m) => m);
-  if (/^dr\.?\s+/i.test(cleaned)) {
-    const parts = cleaned.split(/\s+/);
+function extractFirstName(fullName?: string): string {
+  const safeName = (fullName ?? '').trim();
+  if (!safeName) return 'there';
+  if (/^dr\.?\s+/i.test(safeName)) {
+    const parts = safeName.split(/\s+/);
     return parts.slice(0, 2).join(' ');
   }
-  const first = cleaned.split(/\s+/)[0] ?? '';
+  const first = safeName.split(/\s+/)[0] ?? '';
   if (!first || first.length < 2) return 'there';
   // Avoid greeting company names like "Meridian Bank" as "Meridian"
-  if (/team|alerts|desk|support|club|air|shop|studio|bank|weekly|digest|cloud/i.test(fullName)) {
+  if (/team|alerts|desk|support|club|air|shop|studio|bank|weekly|digest|cloud/i.test(safeName)) {
     return 'there';
   }
   return first;

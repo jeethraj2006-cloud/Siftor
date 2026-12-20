@@ -1,15 +1,30 @@
+export type PriorityTier = 1 | 2 | 3;
+
+export type PriorityTierName = 'Priority' | 'General' | 'Low Priority';
+
 export type PriorityLabel =
   | 'Direct Message'
   | 'Replied Before'
   | 'Urgent'
+  | 'Important'
+  | 'General'
   | 'Newsletter'
-  | 'Automated';
+  | 'Promo';
 
-export type PriorityTone = 'human' | 'replied' | 'urgent' | 'newsletter' | 'automated';
+export type PriorityTone =
+  | 'human'
+  | 'replied'
+  | 'urgent'
+  | 'important'
+  | 'general'
+  | 'newsletter'
+  | 'promo';
 
 export type TriageAction = 'done' | 'later' | 'unsub' | 'replied';
 
-export type ViewMode = 'stack' | 'saved';
+export type ViewMode = 'stack' | 'list' | 'saved';
+
+export type DataSourceMode = 'demo' | 'gmail';
 
 export interface EmailItem {
   id: string;
@@ -18,16 +33,25 @@ export interface EmailItem {
   avatarInitials: string;
   avatarColor: string;
   timestamp: string;
+  receivedAt: number; // Epoch ms for newest-first sorting within each tier
   subject: string;
   body: string;
   isKnownContact: boolean;
   hasRepliedBefore: boolean;
   hasUnsubscribeHeader: boolean;
+  hasBulkHeader?: boolean;
   isTimeSensitive?: boolean;
   suggestedVoiceNote: string;
+  // Optional fields populated for live Gmail messages
+  source?: DataSourceMode;
+  gmailId?: string;
+  threadId?: string;
+  unsubscribeUrl?: string;
 }
 
 export interface PriorityResult {
+  tier: PriorityTier;
+  tierName: PriorityTierName;
   score: number;
   label: PriorityLabel;
   tone: PriorityTone;
@@ -38,12 +62,15 @@ export interface ScoredEmail extends EmailItem {
   priority: PriorityResult;
 }
 
-export interface HistoryEntry {
-  email: ScoredEmail;
+export interface HistoryBatch {
+  id: string;
+  emails: ScoredEmail[];
   action: TriageAction;
-  previousIndex: number;
   timestamp: number;
   replyPreview?: string;
+  syncedToGmail?: boolean;
+  fromSaved?: boolean;
+  addedMutedSenders?: string[];
 }
 
 export interface ToastMessage {
@@ -51,4 +78,6 @@ export interface ToastMessage {
   text: string;
   tone: 'neutral' | 'done' | 'later' | 'unsub';
   canUndo?: boolean;
+  actionLabel?: string;
+  actionHref?: string;
 }

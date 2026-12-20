@@ -1,150 +1,239 @@
-import type { EmailItem, PriorityLabel, PriorityResult, PriorityTone, ScoredEmail } from '../types';
+import type {
+  EmailItem,
+  PriorityLabel,
+  PriorityResult,
+  PriorityTier,
+  PriorityTierName,
+  PriorityTone,
+  ScoredEmail,
+} from '../types';
 
-const AUTOMATED_SENDER_TOKENS = [
+const URGENT_KEYWORDS = [
+  'otp',
+  'verification code',
+  'login code',
+  'one-time code',
+  'password reset',
+  'bank alert',
+  'security alert',
+  'delayed',
+  'urgent',
+] as const;
+
+const IMPORTANT_TRANSACTIONAL_KEYWORDS = [
+  'flight',
+  'boarding pass',
+  'confirmation',
+  'receipt',
+  'appointment',
+  'invoice',
+  'check-in',
+  'itinerary',
+] as const;
+
+const LOW_PRIORITY_SENDER_TOKENS = [
   'noreply',
   'no-reply',
-  'donotreply',
-  'do-not-reply',
-  'newsletter',
   'updates',
   'notifications',
-  'notification',
-  'digest',
+  'newsletter',
+  'marketing',
   'promo',
   'promotions',
   'deals',
   'offers',
-  'alerts',
-  'billing',
+  'digest',
+  'shop',
 ] as const;
 
-const URGENT_SUBJECT_TOKENS = [
-  'urgent',
-  'verification code',
-  'login code',
-  'one-time code',
-  'security alert',
-  'alert:',
-  'expiring',
-  'action required',
-  'asap',
-  'today',
-  'reminder',
-  'gate',
-  'boarding',
-  'check-in',
+const PROMO_CONTENT_KEYWORDS = [
+  'sale',
+  '% off',
+  'deal',
+  'unsubscribe',
+  'opt out',
+  'promo code',
+  'limited time',
+  'final hours',
 ] as const;
+
+function matchesKeyword(text: string, keyword: string): boolean {
+  if (!text) return false;
+  // Short alphanumeric tokens need word boundaries to avoid false positives (e.g. "otp" in "hotspot", "deal" in "ideal")
+  if (/^[a-z]+$/i.test(keyword) && keyword.length <= 5) {
+    return new RegExp(`\\b${keyword}\\b`, 'i').test(text);
+  }
+  return text.includes(keyword);
+}
 
 /**
- * Pure on-device Human-First priority scorer.
- * Runs 100% locally with zero network calls.
+ * Pure on-device 3-tier Human-First priority scorer.
+ * Zero network calls.
+ *
+ * Tier 1: Priority (Real Humans + Important Transactional Automated)
+ * Tier 2: General (Regular updates / unknown non-promotional senders)
+ * Tier 3: Low Priority (Newsletters, bulk mail, noreply/updates/notifications, and promotions)
  */
 export class EmailPriorityScorer {
-  private static readonly BASE_SCORE = 50;
-
   public score(email: EmailItem): PriorityResult {
-    let score = EmailPriorityScorer.BASE_SCORE;
     const reasons: string[] = [];
-    const normalizedAddress = email.senderEmail.toLowerCase();
-    const normalizedSubject = email.subject.toLowerCase();
+    const sender = (email.senderEmail ?? '').toLowerCase();
+    const subject = (email.subject ?? '').toLowerCase();
+    const body = (email.body ?? '').toLowerCase();
+    const combinedText = `${subject}\n${body}`;
 
-    const matchedAutomatedToken = AUTOMATED_SENDER_TOKENS.find((token) =>
-      normalizedAddress.includes(token)
+    const matchedUrgentKeyword = URGENT_KEYWORDS.find((kw) =>
+      matchesKeyword(combinedText, kw)
     );
-    const matchedUrgentToken = URGENT_SUBJECT_TOKENS.find((token) =>
-      normalizedSubject.includes(token)
+    const matchedImportantKeyword = IMPORTANT_TRANSACTIONAL_KEYWORDS.find((kw) =>
+      matchesKeyword(combinedText, kw)
+    );
+    const matchedLowPrioritySender = LOW_PRIORITY_SENDER_TOKENS.find((token) =>
+      matchesKeyword(sender, token)
+    );
+    const matchedPromoKeyword = PROMO_CONTENT_KEYWORDS.find((kw) =>
+      matchesKeyword(combinedText, kw)
     );
 
-    // Human signals push conversations to the top of the deck.
-    if (email.isKnownContact) {
-      score += 32;
-      reasons.push('Known contact (+32)');
+    const isHuman = Boolean(email.isKnownContact || email.hasRepliedBefore);
+    const isTransactionalAlert =
+      !email.hasUnsubscribeHeader &&
+      (Boolean(matchedUrgentKeyword) ||
+        Boolean(matchedImportantKeyword) ||
+        Boolean(email.isTimeSensitive));
+
+    const isBulkNoise =
+      Boolean(email.hasUnsubscribeHeader) ||
+      Boolean(email.hasBulkHeader) ||
+      Boolean(matchedLowPrioritySender) ||
+      Boolean(matchedPromoKeyword);
+
+    let tier: PriorityTier;
+    let tierName: PriorityTierName;
+    let label: PriorityLabel;
+    let tone: PriorityTone;
+    let score: number;
+
+    // Tier 1: Real Humans
+    if (isHuman) {
+      tier = 1;
+      tierName = 'Priority';
+      if (email.hasRepliedBefore) {
+        label = 'Replied Before';
+        tone = 'replied';
+        score = 96;
+        reasons.push('Previous reply thread');
+      } else {
+        label = 'Direct Message';
+        tone = 'human';
+        score = 92;
+        reasons.push('Known human contact');
+      }
+      if (email.isKnownContact && email.hasRepliedBefore) {
+        score = 99;
+        reasons.push('Known contact');
+      }
+      if (matchedUrgentKeyword || matchedImportantKeyword || email.isTimeSensitive) {
+        reasons.push('Time-sensitive details');
+      }
+      return { tier, tierName, score, label, tone, reasons };
     }
 
-    if (email.hasRepliedBefore) {
-      score += 24;
-      reasons.push('Previous reply thread (+24)');
+    // Tier 1: Important Automated / Transactional (protected even from noreply@/notifications@)
+    if (isTransactionalAlert) {
+      tier = 1;
+      tierName = 'Priority';
+      if (matchedUrgentKeyword) {
+        label = 'Urgent';
+        tone = 'urgent';
+        score = 90;
+        reasons.push(`Urgent keyword: "${matchedUrgentKeyword}"`);
+      } else {
+        label = 'Important';
+        tone = 'important';
+        score = 84;
+        reasons.push(
+          matchedImportantKeyword
+            ? `Transactional keyword: "${matchedImportantKeyword}"`
+            : 'Time-sensitive alert'
+        );
+      }
+      reasons.push('No unsubscribe header (transactional)');
+      return { tier, tierName, score, label, tone, reasons };
     }
 
-    if (email.isTimeSensitive || matchedUrgentToken) {
-      score += 20;
-      reasons.push('Time-sensitive details (+20)');
+    // Tier 3: Low Priority / Noise (Newsletters, bulk mail, noreply/updates/notifications, promos)
+    if (isBulkNoise) {
+      tier = 3;
+      tierName = 'Low Priority';
+      const looksLikeNewsletter =
+        sender.includes('newsletter') ||
+        sender.includes('digest') ||
+        subject.includes('issue #') ||
+        subject.includes('weekly') ||
+        subject.includes('dispatch');
+
+      const looksLikePromo =
+        sender.includes('promo') ||
+        sender.includes('marketing') ||
+        matchesKeyword(sender, 'shop') ||
+        subject.includes('% off') ||
+        matchesKeyword(subject, 'sale') ||
+        matchesKeyword(subject, 'deal') ||
+        matchesKeyword(subject, 'free');
+
+      if (looksLikePromo || (matchedPromoKeyword && !looksLikeNewsletter)) {
+        label = 'Promo';
+        tone = 'promo';
+        score = 18;
+      } else {
+        label = 'Newsletter';
+        tone = 'newsletter';
+        score = 24;
+      }
+
+      if (email.hasUnsubscribeHeader) {
+        reasons.push('Unsubscribe header detected');
+      }
+      if (email.hasBulkHeader) {
+        reasons.push('Bulk mail header detected');
+      }
+      if (matchedLowPrioritySender) {
+        reasons.push(`Sender matches "${matchedLowPrioritySender}"`);
+      }
+      if (matchedPromoKeyword) {
+        reasons.push(`Promo signal: "${matchedPromoKeyword}"`);
+      }
+      return { tier, tierName, score, label, tone, reasons };
     }
 
-    // Automated & bulk marketing signals sink toward the bottom.
-    if (email.hasUnsubscribeHeader) {
-      score -= 34;
-      reasons.push('Unsubscribe header detected (-34)');
-    }
-
-    if (matchedAutomatedToken) {
-      score -= 26;
-      reasons.push(`Sender matches "${matchedAutomatedToken}" (-26)`);
-    }
-
-    const clampedScore = Math.max(0, Math.min(100, score));
-    const { label, tone } = this.classify(email, matchedAutomatedToken, matchedUrgentToken);
-
-    if (reasons.length === 0) {
-      reasons.push('Standard personal inbox message');
-    }
-
-    return {
-      score: clampedScore,
-      label,
-      tone,
-      reasons,
-    };
+    // Tier 2: General (Regular updates / unknown non-promotional senders)
+    tier = 2;
+    tierName = 'General';
+    label = 'General';
+    tone = 'general';
+    score = 55;
+    reasons.push('Regular update from unknown sender');
+    return { tier, tierName, score, label, tone, reasons };
   }
 
+  /**
+   * Strict 3-tier sort: Tier 1 -> Tier 2 -> Tier 3, then newest timestamp first.
+   */
   public sortInbox(emails: EmailItem[]): ScoredEmail[] {
     return emails
       .map((email) => ({
         ...email,
         priority: this.score(email),
       }))
-      .sort((a, b) => b.priority.score - a.priority.score);
-  }
-
-  private classify(
-    email: EmailItem,
-    matchedAutomatedToken: string | undefined,
-    matchedUrgentToken: string | undefined
-  ): { label: PriorityLabel; tone: PriorityTone } {
-    if (email.hasRepliedBefore) {
-      return { label: 'Replied Before', tone: 'replied' };
-    }
-
-    if (email.isKnownContact) {
-      return {
-        label: email.isTimeSensitive || matchedUrgentToken ? 'Urgent' : 'Direct Message',
-        tone: email.isTimeSensitive || matchedUrgentToken ? 'urgent' : 'human',
-      };
-    }
-
-    if (email.isTimeSensitive || matchedUrgentToken) {
-      return { label: 'Urgent', tone: 'urgent' };
-    }
-
-    if (email.hasUnsubscribeHeader) {
-      const looksLikeNewsletter =
-        email.senderEmail.toLowerCase().includes('newsletter') ||
-        email.senderEmail.toLowerCase().includes('digest') ||
-        email.subject.toLowerCase().includes('weekly') ||
-        email.subject.toLowerCase().includes('issue #') ||
-        email.subject.toLowerCase().includes('dispatch');
-
-      return {
-        label: looksLikeNewsletter || !matchedAutomatedToken ? 'Newsletter' : 'Automated',
-        tone: looksLikeNewsletter || !matchedAutomatedToken ? 'newsletter' : 'automated',
-      };
-    }
-
-    if (matchedAutomatedToken) {
-      return { label: 'Automated', tone: 'automated' };
-    }
-
-    return { label: 'Direct Message', tone: 'human' };
+      .sort((a, b) => {
+        if (a.priority.tier !== b.priority.tier) {
+          return a.priority.tier - b.priority.tier;
+        }
+        const aTime = Number.isFinite(a.receivedAt) ? a.receivedAt : 0;
+        const bTime = Number.isFinite(b.receivedAt) ? b.receivedAt : 0;
+        return bTime - aTime;
+      });
   }
 }
 
